@@ -107,6 +107,10 @@
   .controls.modepad{gap:10px;flex-wrap:nowrap;justify-content:space-between}
   .modepad .ctl{font-size:14px;letter-spacing:.5px;min-width:120px;height:46px;padding:0 16px;border-radius:999px}
   .modepad .ctl.on{background:var(--electric);color:#fff}
+  /* run length (free play only): three jams or all five */
+  .controls.runlen{gap:10px;justify-content:center;flex-wrap:nowrap} .runlen .ctl{font-size:13px;height:44px;min-width:120px;padding:0 14px;border-radius:999px;border:2px solid var(--electric)} .runlen .ctl.on{background:var(--electric);color:#fff}
+  body.mode-paid .controls.runlen{display:none!important}
+  @media (orientation:landscape) and (max-height:560px){ .controls.runlen{display:none!important} }
   /* ===== ORIENTATION-AWARE PLAY AREA (JS adds body.is-portrait / .is-landscape from the canvas aspect) =====
      LANDSCAPE games are width-bound → the 1400px .wrap already grows them; nothing extra needed.
      PORTRAIT games are height-bound → the ONLY way to enlarge the canvas is to reclaim vertical chrome,
@@ -1255,6 +1259,10 @@ body:not(.mode-paid) .app .facts{ display:block !important; }
       <button class="ctl" id="btnUndo" type="button" aria-label="Take the last move back">↶ UNDO</button>
       <button class="ctl" id="btnReset" type="button" aria-label="Put the yard back to the start">⟲ RESET</button>
     </div>
+    <div class="controls runlen" role="group" aria-label="Run length">
+      <button class="ctl" id="lenThree" type="button" aria-pressed="true" aria-label="New run of three jams">3 JAMS</button>
+      <button class="ctl" id="lenFive" type="button" aria-pressed="false" aria-label="New run of five jams">5 JAMS</button>
+    </div>
 
     <footer class="foot">
       <div class="tag">a FinnBots game</div>
@@ -1271,12 +1279,12 @@ body:not(.mode-paid) .app .facts{ display:block !important; }
     <div class="card">
       <h2 id="rulesTitle">HOW TO PLAY</h2>
       <ul class="rules">
-        <li>You are <b>Bot 2969</b>. <b>JAMBOT</b> has jammed your car into a yard full of bot-buses and bot-trucks — five yards, each deeper than the last.</li>
+        <li>You are <b>Bot 2969</b>. <b>JAMBOT</b> has jammed your car into a yard full of bot-buses and bot-trucks — each yard is deeper than the last. A free run is <b>3 jams</b>, or press <b>5 JAMS</b> for the long one.</li>
         <li><b>Drag a vehicle</b> to slide it. Every vehicle only slides the way it points: long-ways, never sideways.</li>
         <li>Clear a path so your amber car can drive out of the <b>EXIT</b> gap on the right.</li>
         <li>Every slide of one vehicle, however far, is one <b>move</b>. <b>PAR</b> is the fewest moves it can be done in. <b>UNDO</b> takes a move back for free; <b>RESET</b> puts the yard back. Keyboard: Tab picks a vehicle, arrows slide it, Z undoes.</li>
         <li>Get out to score <b>250 × the jam's number</b>, plus <b>20 for every move under twice par</b>, plus <b>1 for every second left</b>. If a jam's clock runs out, the run is over.</li>
-        <li>Your points rank on the leaderboard, and today's five jams are the same for everyone.</li>
+        <li>Your points rank on the leaderboard, and there are new jams every day.</li>
       </ul>
       <p class="safe">Free play never touches a wallet, never asks for a seed phrase, and never moves a Bot.</p>
       <div class="lnks">
@@ -1532,11 +1540,14 @@ function bestMove(s){
 }
 
 /* ---- RUN STATE ------------------------------------------------------------ */
-function newRun(){
+/* QUICK (23 Dec 2026: 6 played in a week, 1 finished; five jams take a casual player ~14 minutes): a free run is the first three of the
+   same day's five jams. newRun() with no argument is all five, and a paid run always is. s.n = how many this run has. */
+const QUICK_JAMS = 3;
+function newRun(quick){
   /* the ONLY Math.random draw of a run; each jam is picked from its pool with it */
   const seed=Math.floor(Math.random()*4294967296)>>>0, r=rng32(seed);
   const picks=[]; for (let k=0;k<LEVELS.length;k++) picks.push(Math.floor(r()*JAMS[k].length));
-  return { phase:'play', beat:'', beatT:0, dealt:false, level:0, seed, picks,
+  return { phase:'play', quick:!!quick, n:quick?QUICK_JAMS:LEVELS.length, beat:'', beatT:0, dealt:false, level:0, seed, picks,
     cars:[], startPos:[], par:0, hist:[], jamLeft:LEVELS[0].ms,
     timeMs:0, score:0, moves:0, jams:0, results:[], msg:'', msgT:0, lastMove:null, won:false, lives:1 };
 }
@@ -1589,7 +1600,7 @@ function stepGame(s, dtMs){
   if (s.beat==='clear'){
     s.beatT -= dtMs;
     if (s.beatT<=0){
-      if (s.advance && s.level<LEVELS.length-1){ s.level++; s.beat=''; prepareJam(s); ev.round=true; }
+      if (s.advance && s.level<s.n-1){ s.level++; s.beat=''; prepareJam(s); ev.round=true; }
       else { s.beat=''; s.won=s.advance; s.phase = s.won ? 'won' : 'dead'; ev.over=true; }
     }
     return ev;
@@ -1602,7 +1613,7 @@ function stepGame(s, dtMs){
 /* ---- headless export for the gates (skip DOM under Node) ------------------ */
 const HEADLESS = (typeof document === 'undefined');
 if(HEADLESS){
-  module.exports = { CFG, RUN, SIZE, EXIT_ROW, LEVELS, JAMS, CLEAR_MS, JAM_PTS, PAR_PTS,
+  module.exports = { CFG, RUN, SIZE, EXIT_ROW, LEVELS, QUICK_JAMS, JAMS, CLEAR_MS, JAM_PTS, PAR_PTS,
     newRun, stepGame, slideTo, undo, reset, next, range, occupancy, parseJam, solved, jamBonus, rng32, bestMove, GUIDE_LEVEL };
 }
 
@@ -1614,7 +1625,8 @@ if(!HEADLESS){
   const SS=2; cv.width=RUN.w*SS; cv.height=RUN.h*SS; ctx.setTransform(SS,0,0,SS,0,0);
   const reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   /* EVERY fresh run is dealt from today's seed (the seed layer is in <head>) */
-  function freshRun(){ try{ if(window.FB_SEED) window.FB_SEED.reseed(); }catch(e){} return newRun(); }
+  let quick=true; try{ quick=localStorage.getItem('jambot-quick')!=='0'; }catch(e){}
+  function freshRun(full){ try{ if(window.FB_SEED) window.FB_SEED.reseed(); }catch(e){} return newRun(quick && !full && !document.body.classList.contains('mode-paid')); }
   let s=freshRun(), active=true, prevPhase='play';
   /* the yard: 6 squares of CELL, centred, the exit gap on the right of row 3 */
   const CELL=84, YX=(RUN.w-CELL*SIZE)/2-14, YY=150;
@@ -1654,16 +1666,23 @@ if(!HEADLESS){
   function resetUi(){ ui.sel=-1; ui.keys=false; ui.drag=null; ui.grip=-1; }
   function restart(){ s=freshRun(); resetUi(); active=true; prevPhase='play'; overO.classList.remove('show'); paidO.classList.remove('show'); }
   document.getElementById('restartBtn').onclick=restart;
+  const lenBtns=['lenThree','lenFive'].map(k=>document.getElementById(k)); let lenArm=0, lenAt=0;
+  function syncLen(){ lenBtns.forEach((b,k)=>{ if(b){ const on=s.quick===(k===0); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } }); }
+  lenBtns.forEach((b,k)=>{ if(b) b.addEventListener('click', ()=>{ if(document.body.classList.contains('mode-paid')) return;
+    /* a slip under RESET must not throw a run away: once it is under way, a new run needs a second press */
+    const now=performance.now(); if(s.phase==='play' && (s.hist.length||s.jams) && !(lenArm===k+1 && now-lenAt<3000)){ lenArm=k+1; lenAt=now; say(s,'Press again for a new run of '+(k?'5':'3')+' jams',2800); return; }
+    lenArm=0; quick=k===0; try{ localStorage.setItem('jambot-quick', quick?'1':'0'); }catch(e){} restart(); syncLen(); }); });
+  syncLen();
   function pad(n,w){ return String(n).padStart(w,'0'); }
   function mmss(ms){ const t=Math.max(0,Math.ceil(ms/1000)); return Math.floor(t/60)+':'+pad(t%60,2); }
-  function verdict(){ if (s.won) return 'ALL FIVE JAMS CLEARED';
+  function verdict(){ if (s.won) return 'ALL '+(s.quick?'THREE':'FIVE')+' JAMS CLEARED';
     const r=s.results[s.results.length-1]; if (!r) return 'GAME OVER';
     return 'OUT OF TIME ON '+LEVELS[r.level].name; }
   function showOver(){ window.FB_OUTRO = { won:s.won };
     const card=document.getElementById('overCard'); card.classList.toggle('win', s.won);
     document.getElementById('overTitle').textContent=verdict();
     document.getElementById('oScore').textContent=String(s.score);
-    document.getElementById('oJams').textContent=String(s.jams)+' of '+LEVELS.length;
+    document.getElementById('oJams').textContent=String(s.jams)+' of '+s.n;
     document.getElementById('oMoves').textContent=String(totalMoves());
     document.getElementById('oTime').textContent=mmss(s.timeMs);
     overO.classList.add('show'); document.getElementById('retryBtn').focus(); }
@@ -1696,8 +1715,8 @@ if(!HEADLESS){
     ctx.textAlign='left'; ctx.textBaseline='alphabetic'; ctx.fillStyle=C.muted; ctx.font='600 12px '+F;
     ctx.fillText('YOU · SCORE', 66, 25); ctx.fillStyle='#fff'; ctx.font='28px '+PX; ctx.fillText(String(s.score), 66, 52);
     hostBot(RUN.w-58,10,46,C.host);
-    const lv=Math.min(s.level,LEVELS.length-1);
-    ctx.textAlign='right'; ctx.fillStyle=C.muted; ctx.font='600 12px '+F; ctx.fillText('JAM '+(lv+1)+' OF '+LEVELS.length, RUN.w-66, 25);
+    const lv=Math.min(s.level,s.n-1);
+    ctx.textAlign='right'; ctx.fillStyle=C.muted; ctx.font='600 12px '+F; ctx.fillText('JAM '+(lv+1)+' OF '+s.n, RUN.w-66, 25);
     ctx.fillStyle='#fff'; ctx.font='24px '+PX; ctx.fillText(LEVELS[lv].name, RUN.w-66, 52);
     ctx.textAlign='center';
     if (s.dealt && s.beat===''){ const low=s.jamLeft<30000; ctx.fillStyle=low?'#ff7a6b':'#fff'; ctx.font='30px '+PX; ctx.fillText(mmss(s.jamLeft), RUN.w/2, 40); }
@@ -1757,8 +1776,8 @@ if(!HEADLESS){
       ctx.fillText(gm.i===0 && gm.pos===SIZE-2 ? 'The way is clear — drive Bot 2969 out of the gap →' : 'Slide the glowing one to the dotted spot', RUN.w/2, by+26); }
     else ctx.fillText('Drag a vehicle the way it points · get Bot 2969 out of the gap →', RUN.w/2, by+26);
   }
-  function drawLadder(){ const y=RUN.h-34, w=RUN.w/LEVELS.length;
-    LEVELS.forEach((L,k)=>{ const cx=w*k+w/2, r=s.results.find(x=>x.level===k), cur=k===s.level && s.phase==='play' && !r;
+  function drawLadder(){ const y=RUN.h-34, w=RUN.w/s.n;
+    LEVELS.slice(0,s.n).forEach((L,k)=>{ const cx=w*k+w/2, r=s.results.find(x=>x.level===k), cur=k===s.level && s.phase==='play' && !r;
       ctx.fillStyle = r ? (r.out ? '#7be3a4' : '#ff8f8f') : cur ? '#fff' : '#4a5868';
       ctx.font='16px '+PX; ctx.textAlign='center'; ctx.textBaseline='alphabetic'; ctx.fillText(L.name, cx, y);
       ctx.font='600 10px '+F; ctx.fillText(r ? (r.out ? '+'+r.bonus : 'OUT OF TIME') : cur ? 'NOW' : (k+1)*JAM_PTS+' + par', cx, y+16); }); }
@@ -1772,8 +1791,8 @@ if(!HEADLESS){
     if (r.out){ const pp=PAR_PTS*Math.max(0,2*r.par-r.moves);
       ctx.fillText('+'+(JAM_PTS*(r.level+1))+' for the jam · +'+pp+' for '+r.moves+' moves (par '+r.par+') · +'+r.secs+' for time', RUN.w/2, y0+98); }
     else ctx.fillText('The least it could be done in was '+r.par+' moves', RUN.w/2, y0+98);
-    ctx.fillStyle=C.muted; ctx.fillText(r.out ? (r.level<LEVELS.length-1 ? 'Next: '+LEVELS[r.level+1].name+' — a deeper jam' : 'That was the last jam!') : 'The run is over', RUN.w/2, y0+132);
-    ctx.fillStyle='#fff'; ctx.font='20px '+PX; ctx.fillText((r.out && r.level<LEVELS.length-1 ? 'NEXT JAM IN ' : 'RESULTS IN ')+Math.ceil(Math.max(0,s.beatT)/1000)+'  ·  TAP TO GO ON', RUN.w/2, y0+200); }
+    ctx.fillStyle=C.muted; ctx.fillText(r.out ? (r.level<s.n-1 ? 'Next: '+LEVELS[r.level+1].name+' — a deeper jam' : 'That was the last jam!') : 'The run is over', RUN.w/2, y0+132);
+    ctx.fillStyle='#fff'; ctx.font='20px '+PX; ctx.fillText((r.out && r.level<s.n-1 ? 'NEXT JAM IN ' : 'RESULTS IN ')+Math.ceil(Math.max(0,s.beatT)/1000)+'  ·  TAP TO GO ON', RUN.w/2, y0+200); }
   /* the message takes the strip above the yard — never over the vehicles */
   function drawMsg(){ const m=s.msg; ctx.font='600 15px '+F; const w=Math.min(RUN.w-24, ctx.measureText(m).width+28), x=(RUN.w-w)/2, y=YY-56;
     ctx.fillStyle='#24384d'; rr(x,y,w,30,15); ctx.fill(); ctx.fillStyle='#fff'; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(m, RUN.w/2, y+15, RUN.w-40); }
@@ -1828,9 +1847,9 @@ if(!HEADLESS){
   if (br) br.addEventListener('click', ()=>{ if (inBeatNow()){ next(s); return; } if (canAct() && reset(s).ok){ ui.grip=-1; blip(300,0.08); say(s,'Back to the start — your clock keeps running',1600); } });
 
   // ---- engine contract (Paid layer arms/observes a run) ----
-  function startRun(){ s=freshRun(); resetUi(); active=true; prevPhase='play'; rulesO.classList.remove('show'); overO.classList.remove('show'); paidO.classList.remove('show'); }
-  function idleForPaid(){ s=freshRun(); resetUi(); active=false; }
-  function resumeFree(){ s=freshRun(); resetUi(); active=true; prevPhase='play'; overO.classList.remove('show'); }
+  function startRun(){ s=freshRun(true); resetUi(); active=true; prevPhase='play'; rulesO.classList.remove('show'); overO.classList.remove('show'); paidO.classList.remove('show'); }
+  function idleForPaid(){ s=freshRun(true); resetUi(); active=false; }
+  function resumeFree(){ s=freshRun(); syncLen(); resetUi(); active=true; prevPhase='play'; overO.classList.remove('show'); }
   window.JAMBOTEngine = { start:startRun, idle:idleForPaid, resumeFree:resumeFree, state:()=>s };
   function endRun(){ active=false; syncHUD();
     /* moves lets the scanner check the score against the rules (each jam's bonus) */
