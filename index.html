@@ -108,7 +108,7 @@
   .modepad .ctl{font-size:14px;letter-spacing:.5px;min-width:120px;height:46px;padding:0 16px;border-radius:999px}
   .modepad .ctl.on{background:var(--electric);color:#fff}
   /* run length (free play only): three jams or all five */
-  .controls.runlen{gap:10px;justify-content:center;flex-wrap:nowrap} .runlen .ctl{font-size:13px;height:44px;min-width:120px;padding:0 14px;border-radius:999px;border:2px solid var(--electric)} .runlen .ctl.on{background:var(--electric);color:#fff}
+  .controls.runlen{gap:10px;justify-content:center;flex-wrap:nowrap} .runlen .ctl{font-size:13px;height:44px;min-width:120px;padding:0 14px;border-radius:999px;border:2px solid var(--electric)} .runlen .ctl.on{background:var(--electric);color:#fff} .modepad .ctl:disabled{opacity:.35;cursor:default}
   body.mode-paid .controls.runlen{display:none!important}
   @media (orientation:landscape) and (max-height:560px){ .controls.runlen{display:none!important} }
   /* ===== ORIENTATION-AWARE PLAY AREA (JS adds body.is-portrait / .is-landscape from the canvas aspect) =====
@@ -1258,6 +1258,7 @@ body:not(.mode-paid) .app .facts{ display:block !important; }
 
     <div class="controls modepad" aria-label="Controls">
       <button class="ctl" id="btnUndo" type="button" aria-label="Take the last move back">↶ UNDO</button>
+      <button class="ctl" id="btnShow" type="button" disabled aria-label="Show me the next move, free play only, costs 20 points">SHOW ME</button>
       <button class="ctl" id="btnReset" type="button" aria-label="Put the yard back to the start">⟲ RESET</button>
     </div>
     <div class="controls runlen" role="group" aria-label="Run length">
@@ -1283,7 +1284,7 @@ body:not(.mode-paid) .app .facts{ display:block !important; }
         <li>You are <b>Bot 2969</b>. <b>JAMBOT</b> has jammed your car into a yard full of bot-buses and bot-trucks — each yard is deeper than the last. A free run is <b>3 jams</b>, or press <b>5 JAMS</b> for the long one.</li>
         <li><b>Drag a vehicle</b> to slide it. Every vehicle only slides the way it points: long-ways, never sideways.</li>
         <li>Clear a path so your amber car can drive out of the <b>EXIT</b> gap on the right.</li>
-        <li>Every slide of one vehicle, however far, is one <b>move</b>. <b>PAR</b> is the fewest moves it can be done in. <b>UNDO</b> takes a move back for free; <b>RESET</b> puts the yard back. Keyboard: Tab picks a vehicle, arrows slide it, Z undoes.</li>
+        <li>Every slide of one vehicle, however far, is one <b>move</b>. <b>PAR</b> is the fewest moves it can be done in. <b>UNDO</b> takes a move back for free; <b>RESET</b> puts the yard back. Stuck in free play? <b>SHOW ME</b> lights up the next move and costs 20 points. Keyboard: Tab picks a vehicle, arrows slide it, Z undoes.</li>
         <li>Get out to score <b>250 × the jam's number</b>, plus <b>20 for every move under twice par</b>, plus <b>1 for every second left</b>. If a jam's clock runs out, the run is over.</li>
         <li>Your points rank on the leaderboard, and there are new jams every day.</li>
       </ul>
@@ -1356,6 +1357,7 @@ const CLEAR_MS = 5000;     // the beat after a jam (tap to skip)
 const JAM_PTS = 250;       // x the jam's number, for clearing it
 const PAR_PTS = 20;        // for every move under TWICE the jam's least moves (par)
 /* + 1 point for every whole second left on the jam's clock */
+const STUCK_MS = 25000;    // free play: after this long without a slide, SHOW ME is pointed out
 const LEVELS = [
   { name:'ROOKIE', ms:150000 },
   { name:'EASY',   ms:240000 },
@@ -1514,8 +1516,8 @@ const solved = s => s.cars.length && s.cars[0].pos===SIZE-2;
    exported: sim-jam.js checks it. Every player gets the same guide on the same jam, so the board stays fair; jams 2-5
    are never guided. Returns { i, pos } or null (not jam 1, already out, or past GUIDE_CAP states). */
 const GUIDE_LEVEL = 0, GUIDE_CAP = 60000;
-function bestMove(s){
-  if (!s.dealt || s.level!==GUIDE_LEVEL || s.beat!=='' || !s.cars.length) return null;
+function bestMove(s, asked){
+  if (!s.dealt || s.level!==GUIDE_LEVEL && !asked || s.beat!=='' || !s.cars.length) return null;
   const cars=s.cars, n=cars.length, start=cars.map(v=>v.pos), sk=start.join(',');
   if (start[0]===SIZE-2) return null;
   const occ=p=>{ const o=new Int8Array(SIZE*SIZE).fill(-1);
@@ -1550,16 +1552,26 @@ function newRun(quick){
   const picks=[]; for (let k=0;k<LEVELS.length;k++) picks.push(Math.floor(r()*JAMS[k].length));
   return { phase:'play', quick:!!quick, n:quick?QUICK_JAMS:LEVELS.length, beat:'', beatT:0, dealt:false, level:0, seed, picks,
     cars:[], startPos:[], par:0, hist:[], jamLeft:LEVELS[0].ms,
-    timeMs:0, score:0, moves:0, jams:0, results:[], msg:'', msgT:0, lastMove:null, won:false, lives:1 };
+    jamHints:0, show:null, slidAt:0, noHints:false, timeMs:0, score:0, moves:0, jams:0, results:[], msg:'', msgT:0, lastMove:null, won:false, lives:1 };
 }
 /* a jam is set when its turn comes */
 function prepareJam(s){
   const J=parseJam(JAMS[s.level][s.picks[s.level]]);
   s.cars=J.cars; s.par=J.par; s.startPos=J.cars.map(v=>v.pos); s.hist=[]; s.jamLeft=LEVELS[s.level].ms; s.lastMove=null;
+  s.jamHints=0; s.show=null; s.slidAt=s.timeMs;
   s.dealt=true;
 }
 function say(s, m, ms){ s.msg=m; s.msgT=ms||1800; }
 const inJam = s => s.phase==='play' && s.dealt && s.beat==='';
+
+/* SHOW ME (25 Dec 2026: six phone players in a week, all stayed past 30 s, none finished; jam 1 is guided for its 7 moves,
+   then jam 2 asks for about 12 alone). FREE PLAY ONLY: asked for, it lights up the next move of a shortest way out from where
+   the yard is now, and gives up the par points of one move. A paid run sets noHints and never has it. */
+function canHint(s){ return inJam(s) && !s.noHints && s.level!==GUIDE_LEVEL; }
+function hint(s){ if (!canHint(s) || s.show) return { ok:false };
+  const m=bestMove(s, true); if (!m) return { ok:false };
+  s.show=m; s.jamHints++; return { ok:true, i:m.i, pos:m.pos }; }
+const stuck = s => canHint(s) && !s.show && (s.timeMs-s.slidAt>STUCK_MS || s.hist.length>s.par);
 
 /* ---- PLAYER ACTIONS (the browser half and the gates both call these) ------- */
 /* slide car i to pos, one MOVE. merge: the same grip (a keyboard nudge after a
@@ -1572,24 +1584,25 @@ function slideTo(s, i, pos, merge){
   const last=s.hist[s.hist.length-1];
   if (merge && last && last.i===i){ last.to=pos; if (last.to===last.from) s.hist.pop(); }
   else s.hist.push({ i, from:v.pos, to:pos });
-  v.pos=pos; s.moves=s.hist.length; s.lastMove={ i, t:s.timeMs };
+  v.pos=pos; s.moves=s.hist.length; s.lastMove={ i, t:s.timeMs }; s.slidAt=s.timeMs;
+  if (s.show && (s.show.i!==i || s.show.pos===pos)) s.show=null;   /* part way there by keyboard: it stays lit */
   if (solved(s)){ endJam(s, true, 'out'); return { ok:true, out:true }; }
   return { ok:true };
 }
 /* undo takes the last move back and does not count it */
 function undo(s){ if (!inJam(s) || !s.hist.length) return { ok:false };
-  const m=s.hist.pop(); s.cars[m.i].pos=m.from; s.moves=s.hist.length; s.lastMove={ i:m.i, t:s.timeMs }; return { ok:true }; }
+  const m=s.hist.pop(); s.cars[m.i].pos=m.from; s.show=null; s.moves=s.hist.length; s.lastMove={ i:m.i, t:s.timeMs }; return { ok:true }; }
 /* reset puts every vehicle back where the jam began */
 function reset(s){ if (!inJam(s) || !s.hist.length) return { ok:false };
-  s.cars.forEach((v,i)=>v.pos=s.startPos[i]); s.hist=[]; s.moves=0; s.lastMove=null; return { ok:true }; }
+  s.cars.forEach((v,i)=>v.pos=s.startPos[i]); s.hist=[]; s.show=null; s.moves=0; s.lastMove=null; return { ok:true }; }
 function next(s){ if (s.phase==='play' && s.beat==='clear'){ s.beatT=0; return { ok:true }; } return { ok:false }; }
 
 /* ---- JAM END: out goes on; the clock ends the run ---- */
 function jamBonus(level, par, moves, secs){ return JAM_PTS*(level+1) + PAR_PTS*Math.max(0, 2*par-moves) + secs; }
 function endJam(s, out, why){
   let bonus=0, secs=0; const moves=s.hist.length;
-  if (out){ secs=Math.floor(s.jamLeft/1000); bonus=jamBonus(s.level, s.par, moves, secs); s.score+=bonus; s.jams++; }
-  s.results.push({ level:s.level, out, why, bonus, secs, moves, par:s.par });
+  if (out){ secs=Math.floor(s.jamLeft/1000); bonus=jamBonus(s.level, s.par, moves+s.jamHints, secs); s.score+=bonus; s.jams++; }
+  s.results.push({ level:s.level, out, why, bonus, secs, moves, hints:s.jamHints, par:s.par });
   s.advance=out; s.beat='clear'; s.beatT=CLEAR_MS;
 }
 function stepGame(s, dtMs){
@@ -1615,7 +1628,7 @@ function stepGame(s, dtMs){
 const HEADLESS = (typeof document === 'undefined');
 if(HEADLESS){
   module.exports = { CFG, RUN, SIZE, EXIT_ROW, LEVELS, QUICK_JAMS, JAMS, CLEAR_MS, JAM_PTS, PAR_PTS,
-    newRun, stepGame, slideTo, undo, reset, next, range, occupancy, parseJam, solved, jamBonus, rng32, bestMove, GUIDE_LEVEL };
+    newRun, stepGame, slideTo, undo, reset, next, range, occupancy, parseJam, solved, jamBonus, rng32, bestMove, GUIDE_LEVEL, canHint, hint, stuck, STUCK_MS };
 }
 
 /* ======================= DOM / RENDER / INPUT (browser) =================== */
@@ -1729,7 +1742,8 @@ if(!HEADLESS){
     return v.h ? { x:YX+p*CELL, y:YY+v.line*CELL, w:CELL*v.len, h:CELL } : { x:YX+v.line*CELL, y:YY+p*CELL, w:CELL, h:CELL*v.len }; }
   /* the guide on jam 1 (engine bestMove): worked out once per position, never per frame */
   let gKey='', gMove=null;
-  function guide(){ if (!s.dealt || s.level!==GUIDE_LEVEL || s.beat!=='' || s.phase!=='play') return null;
+  function guide(){ if (s.show && s.beat==='' && s.phase==='play') return s.show;
+    if (!s.dealt || s.level!==GUIDE_LEVEL || s.beat!=='' || s.phase!=='play') return null;
     const k=s.level+'|'+s.cars.map(v=>v.pos).join(','); if (k!==gKey){ gKey=k; gMove=bestMove(s); } return gMove; }
   const pulse = ()=> reduce ? 0.8 : 0.55+0.45*Math.sin(performance.now()/180);
   function drawYard(){
@@ -1775,6 +1789,7 @@ if(!HEADLESS){
     ctx.fillStyle=C.muted; ctx.font='600 13px '+F;
     if (gm){ ctx.fillStyle=C.amber; ctx.font='700 14px '+F;
       ctx.fillText(gm.i===0 && gm.pos===SIZE-2 ? 'The way is clear — drive Bot 2969 out of the gap →' : 'Slide the glowing one to the dotted spot', RUN.w/2, by+26); }
+    else if (stuck(s)){ ctx.fillStyle=C.amber; ctx.font='700 14px '+F; ctx.fillText('Stuck? Press SHOW ME and the next move lights up', RUN.w/2, by+26); }
     else ctx.fillText('Drag a vehicle the way it points · get Bot 2969 out of the gap →', RUN.w/2, by+26);
   }
   function drawLadder(){ const y=RUN.h-34, w=RUN.w/s.n;
@@ -1787,10 +1802,10 @@ if(!HEADLESS){
     ctx.fillStyle='rgba(14,21,29,.95)'; rr(40,y0,RUN.w-80,250,18); ctx.fill();
     ctx.textAlign='center'; ctx.textBaseline='alphabetic';
     ctx.fillStyle = r.out ? '#7be3a4' : '#ff8f8f'; ctx.font='34px '+PX;
-    ctx.fillText(r.out ? (r.moves<=r.par ? 'PERFECT! '+r.moves+' MOVES' : 'BOT 2969 IS OUT!') : 'OUT OF TIME', RUN.w/2, y0+60);
+    ctx.fillText(r.out ? (r.moves<=r.par && !r.hints ? 'PERFECT! '+r.moves+' MOVES' : 'BOT 2969 IS OUT!') : 'OUT OF TIME', RUN.w/2, y0+60);
     ctx.fillStyle='#fff'; ctx.font='600 15px '+F;
-    if (r.out){ const pp=PAR_PTS*Math.max(0,2*r.par-r.moves);
-      ctx.fillText('+'+(JAM_PTS*(r.level+1))+' for the jam · +'+pp+' for '+r.moves+' moves (par '+r.par+') · +'+r.secs+' for time', RUN.w/2, y0+98); }
+    if (r.out){ const pp=PAR_PTS*Math.max(0,2*r.par-r.moves-r.hints);
+      ctx.fillText('+'+(JAM_PTS*(r.level+1))+' for the jam · +'+pp+' for '+r.moves+' moves'+(r.hints?', '+r.hints+' shown':'')+' (par '+r.par+') · +'+r.secs+' for time', RUN.w/2, y0+98); }
     else ctx.fillText('The least it could be done in was '+r.par+' moves', RUN.w/2, y0+98);
     ctx.fillStyle=C.muted; ctx.fillText(r.out ? (r.level<s.n-1 ? 'Next: '+LEVELS[r.level+1].name+' — a deeper jam' : 'That was the last jam!') : 'The run is over', RUN.w/2, y0+132);
     ctx.fillStyle='#fff'; ctx.font='20px '+PX; ctx.fillText((r.out && r.level<s.n-1 ? 'NEXT JAM IN ' : 'RESULTS IN ')+Math.ceil(Math.max(0,s.beatT)/1000)+'  ·  TAP TO GO ON', RUN.w/2, y0+200); }
@@ -1845,11 +1860,16 @@ if(!HEADLESS){
   });
   const bu=document.getElementById('btnUndo'), br=document.getElementById('btnReset');
   if (bu) bu.addEventListener('click', ()=>{ if (inBeatNow()){ next(s); return; } if (canAct() && undo(s).ok){ ui.grip=-1; blip(420,0.05); } });
+  const bh=document.getElementById('btnShow');
+  if (bh) bh.addEventListener('click', ()=>{ if (inBeatNow()){ next(s); return; } if (canAct() && hint(s).ok) blip(700,0.12); });
+  function syncShow(){ if (!bh) return; const on=active && canHint(s), glow=on && stuck(s);
+    if (bh.disabled===on) bh.disabled=!on;
+    if (bh.classList.contains('on')!==glow) bh.classList.toggle('on', glow); }
   if (br) br.addEventListener('click', ()=>{ if (inBeatNow()){ next(s); return; } if (canAct() && reset(s).ok){ ui.grip=-1; blip(300,0.08); say(s,'Back to the start — your clock keeps running',1600); } });
 
   // ---- engine contract (Paid layer arms/observes a run) ----
-  function startRun(){ s=freshRun(true); resetUi(); active=true; prevPhase='play'; rulesO.classList.remove('show'); overO.classList.remove('show'); paidO.classList.remove('show'); }
-  function idleForPaid(){ s=freshRun(true); resetUi(); active=false; }
+  function startRun(){ s=freshRun(true); s.noHints=true;   /* a paid run is ranked: never shown a move */ resetUi(); active=true; prevPhase='play'; rulesO.classList.remove('show'); overO.classList.remove('show'); paidO.classList.remove('show'); }
+  function idleForPaid(){ s=freshRun(true); s.noHints=true; resetUi(); active=false; }
   function resumeFree(){ s=freshRun(); syncLen(); resetUi(); active=true; prevPhase='play'; overO.classList.remove('show'); }
   window.JAMBOTEngine = { start:startRun, idle:idleForPaid, resumeFree:resumeFree, state:()=>s };
   function endRun(){ active=false; syncHUD();
@@ -1867,7 +1887,7 @@ if(!HEADLESS){
         if(ev.round){ blip(660,0.12); resetUi(); ui.out=0; } if(ev.jamEnd) blip(200,0.2); if(ev.over) blip(150,0.2); guard++; }
     } else { acc=0; }
     if(s.phase!=='play' && prevPhase==='play' && (s.phase==='dead'||s.phase==='won')) endRun();
-    prevPhase=s.phase; syncHUD(); draw(); requestAnimationFrame(frame);
+    prevPhase=s.phase; syncHUD(); syncShow(); draw(); requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 
