@@ -1640,7 +1640,7 @@ if(!HEADLESS){
   const reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   /* EVERY fresh run is dealt from today's seed (the seed layer is in <head>) */
   let quick=true; try{ quick=localStorage.getItem('jambot-quick')!=='0'; }catch(e){}
-  function freshRun(full){ try{ if(window.FB_SEED) window.FB_SEED.reseed(); }catch(e){} return newRun(quick && !full && !document.body.classList.contains('mode-paid')); }
+  function freshRun(full){ try{ if(window.FB_SEED) window.FB_SEED.reseed(); }catch(e){} const paid=document.body.classList.contains('mode-paid'), r=newRun(quick && !full && !paid); if (paid) r.noHints=true; return r; }
   let s=freshRun(), active=true, prevPhase='play';
   /* the yard: 6 squares of CELL, centred, the exit gap on the right of row 3 */
   const CELL=84, YX=(RUN.w-CELL*SIZE)/2-14, YY=150;
