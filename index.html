@@ -111,6 +111,8 @@
   .controls.runlen{gap:10px;justify-content:center;flex-wrap:nowrap} .runlen .ctl{font-size:13px;height:44px;min-width:120px;padding:0 14px;border-radius:999px;border:2px solid var(--electric)} .runlen .ctl.on{background:var(--electric);color:#fff} .modepad .ctl:disabled{opacity:.35;cursor:default}
   body.mode-paid .controls.runlen{display:none!important}
   @media (orientation:landscape) and (max-height:560px){ .controls.runlen{display:none!important} }
+  /* sideways the middle key sat on the move counter: it stands above RESET, off the board (26 Dec 2026) */
+  @media (orientation:landscape) and (max-height:560px){ .controls.modepad #btnShow{position:absolute;right:max(env(safe-area-inset-right),10px);bottom:calc(82px + env(safe-area-inset-bottom))} }
   /* ===== ORIENTATION-AWARE PLAY AREA (JS adds body.is-portrait / .is-landscape from the canvas aspect) =====
      LANDSCAPE games are width-bound → the 1400px .wrap already grows them; nothing extra needed.
      PORTRAIT games are height-bound → the ONLY way to enlarge the canvas is to reclaim vertical chrome,
