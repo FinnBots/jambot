@@ -108,6 +108,7 @@
   .modepad .ctl{font-size:14px;letter-spacing:.5px;min-width:120px;height:46px;padding:0 16px;border-radius:999px}
   .modepad .ctl.on{background:var(--electric);color:#fff}
   /* run length (free play only): three jams or all five */
+  .runlen .ctl[hidden]{display:none}
   .controls.runlen{gap:10px;justify-content:center;flex-wrap:nowrap} .runlen .ctl{font-size:13px;height:44px;min-width:120px;padding:0 14px;border-radius:999px;border:2px solid var(--electric)} .runlen .ctl.on{background:var(--electric);color:#fff} .modepad .ctl:disabled{opacity:.35;cursor:default}
   body.mode-paid .controls.runlen{display:none!important}
   @media (orientation:landscape) and (max-height:560px){ .controls.runlen{display:none!important} }
@@ -1309,6 +1310,7 @@ body:not(.mode-paid) .app .facts{ display:block !important; }
     <div class="controls runlen" role="group" aria-label="Run length">
       <button class="ctl" id="lenThree" type="button" aria-pressed="true" aria-label="New run of three jams">3 JAMS</button>
       <button class="ctl" id="lenFive" type="button" aria-pressed="false" aria-label="New run of five jams">5 JAMS</button>
+      <button class="ctl" id="btnFinish" type="button" aria-label="End the run with the jams cleared so far" hidden>🏁 FINISH</button>
     </div>
 
     <footer class="foot">
@@ -1640,6 +1642,12 @@ function undo(s){ if (!inJam(s) || !s.hist.length) return { ok:false };
 /* reset puts every vehicle back where the jam began */
 function reset(s){ if (!inJam(s) || !s.hist.length) return { ok:false };
   s.cars.forEach((v,i)=>v.pos=s.startPos[i]); s.hist=[]; s.show=null; s.moves=0; s.lastMove=null; return { ok:true }; }
+/* FINISH (29 Dec 2026: 9 of 11 stayed past 30 s, 2 finished): once a jam is cleared, a FREE run may end there with its score and
+   its ending, instead of being walked away from. Never in a paid run (noHints), which is always all five. */
+const canStop = s => s.phase==='play' && s.dealt && !s.noHints && s.jams>=1 && !s.stopped && !(s.beat==='clear' && (s.level>=s.n-1 || !s.advance));
+function stop(s){ if (!canStop(s)) return { ok:false };
+  if (s.beat==='') s.results.push({ level:s.level, out:false, why:'stopped', bonus:0, secs:0, moves:s.hist.length, hints:s.jamHints, par:s.par });
+  s.stopped=true; s.advance=false; s.show=null; s.beat='clear'; s.beatT=0; return { ok:true }; }
 function next(s){ if (s.phase==='play' && s.beat==='clear'){ s.beatT=0; return { ok:true }; } return { ok:false }; }
 
 /* ---- JAM END: out goes on; the clock ends the run ---- */
@@ -1673,7 +1681,7 @@ function stepGame(s, dtMs){
 const HEADLESS = (typeof document === 'undefined');
 if(HEADLESS){
   module.exports = { CFG, RUN, SIZE, EXIT_ROW, LEVELS, QUICK_JAMS, JAMS, CLEAR_MS, JAM_PTS, PAR_PTS,
-    newRun, stepGame, slideTo, undo, reset, next, range, occupancy, parseJam, solved, jamBonus, rng32, bestMove, GUIDE_LEVEL, canHint, hint, stuck, STUCK_MS };
+    newRun, stepGame, slideTo, undo, reset, next, canStop, stop, range, occupancy, parseJam, solved, jamBonus, rng32, bestMove, GUIDE_LEVEL, canHint, hint, stuck, STUCK_MS };
 }
 
 /* ======================= DOM / RENDER / INPUT (browser) =================== */
@@ -1735,10 +1743,11 @@ if(!HEADLESS){
   function pad(n,w){ return String(n).padStart(w,'0'); }
   function mmss(ms){ const t=Math.max(0,Math.ceil(ms/1000)); return Math.floor(t/60)+':'+pad(t%60,2); }
   function verdict(){ if (s.won) return 'ALL '+(s.quick?'THREE':'FIVE')+' JAMS CLEARED';
+    if (s.stopped) return s.jams+(s.jams===1 ? ' JAM' : ' JAMS')+' CLEARED!';
     const r=s.results[s.results.length-1]; if (!r) return 'GAME OVER';
     return 'OUT OF TIME ON '+LEVELS[r.level].name; }
-  function showOver(){ window.FB_OUTRO = { won:s.won };
-    const card=document.getElementById('overCard'); card.classList.toggle('win', s.won);
+  function showOver(){ const good=s.won||!!s.stopped; window.FB_OUTRO = { won:good };   /* stopped after a clear: Bot 2969 did drive out */
+    const card=document.getElementById('overCard'); card.classList.toggle('win', good);
     document.getElementById('overTitle').textContent=verdict();
     document.getElementById('oScore').textContent=String(s.score);
     document.getElementById('oJams').textContent=String(s.jams)+' of '+s.n;
@@ -1751,7 +1760,9 @@ if(!HEADLESS){
 
   // ---- HUD (the chassis row is hidden: the score lives in the canvas strip) ----
   const elScore=document.getElementById('score'), elStat1=document.getElementById('stat1');
-  function syncHUD(){ elScore.textContent=pad(s.score,6); elStat1.textContent=mmss(s.jamLeft); }
+  const bf=document.getElementById('btnFinish'), FIN='\u{1F3C1} FINISH';
+  function syncHUD(){ elScore.textContent=pad(s.score,6); elStat1.textContent=mmss(s.jamLeft);
+    if (bf){ const can=active && canStop(s); if (bf.hidden===can) bf.hidden=!can; if (!can && ui.finishArm){ ui.finishArm=0; bf.textContent=FIN; } } }
 
   /* ======================= RENDER ======================= */
   const C = { bg:'#16202b', strip:'#0e151d', yard:'#2a3644', yardHi:'#33424f', line:'#223040', kerb:'#0b1118',
@@ -1905,6 +1916,10 @@ if(!HEADLESS){
   });
   const bu=document.getElementById('btnUndo'), br=document.getElementById('btnReset');
   if (bu) bu.addEventListener('click', ()=>{ if (inBeatNow()){ next(s); return; } if (canAct() && undo(s).ok){ ui.grip=-1; blip(420,0.05); } });
+  if (bf) bf.addEventListener('click', ()=>{ if (!active || !canStop(s) || rulesO.classList.contains('show')) return;
+    if (!ui.finishArm){ ui.finishArm=1; bf.textContent='TAP AGAIN TO FINISH'; blip(520,0.05);
+      setTimeout(()=>{ if (ui.finishArm){ ui.finishArm=0; bf.textContent=FIN; } }, 3000); return; }
+    ui.finishArm=0; bf.textContent=FIN; if (stop(s).ok) blip(760,0.15); });
   const bh=document.getElementById('btnShow');
   if (bh) bh.addEventListener('click', ()=>{ if (inBeatNow()){ next(s); return; } if (canAct() && hint(s).ok) blip(700,0.12); });
   function syncShow(){ if (!bh) return; const on=active && canHint(s), glow=on && stuck(s);
